@@ -168,6 +168,8 @@ pub(crate) fn begin_from_controls(app: &mut PhotocraftApp, ctx: &egui::Context) 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
     Command,
+    /// The box on a file just placed: it opens at once, and its preview follows.
+    Placed,
     /// The menu's Skew, Distort and Perspective: [`Entry::Command`] with its own locked-layer alert.
     Distorting,
     Controls,
@@ -339,7 +341,7 @@ fn begin_with(app: &mut PhotocraftApp, ctx: &egui::Context, entry: Entry) -> Res
     // Frame and Controls do not need a size estimate before opening their session. In particular,
     // Frame's covering bounds can require scanning uncached raster content.
     let (plan, big) = match entry {
-        Entry::Command | Entry::Distorting => {
+        Entry::Command | Entry::Distorting | Entry::Placed => {
             let plan = AbovePlan::new(&doc, id);
             let clipping_area = super::clip::ClipPreview::area(&doc, id);
             let big = plan.area().saturating_add(moving_area).saturating_add(clipping_area) >= PREPARE_IN_BACKGROUND_PX;
@@ -370,6 +372,12 @@ fn begin_with(app: &mut PhotocraftApp, ctx: &egui::Context, entry: Entry) -> Res
         && moving_area < PREPARE_IN_BACKGROUND_PX;
     // Keep large or uncertain Frame work pending so covering bounds are computed after the box opens.
     if entry == Entry::Frame && app.background_jobs && !small_uncovered_frame {
+        return open_pending_preview(app, ctx, transform, doc, prepare);
+    }
+    // Reading a page-sized layer took 0.05 to 0.3 s on a laptop, and a type layer (set again) up to
+    // three: those open the box now and swap the moving pixels in when a worker has them.
+    let slow = moving_area >= OPEN_AT_ONCE_PX || photocraft_engine::transform_cmds::holds_type(layer);
+    if app.background_jobs && (entry == Entry::Placed || (entry == Entry::Command && slow && !big)) {
         return open_pending_preview(app, ctx, transform, doc, prepare);
     }
     if entry == Entry::Controls || !big || !app.background_jobs {
@@ -461,6 +469,9 @@ pub(crate) fn video_layer_to_convert(app: &PhotocraftApp) -> Option<(DocId, u64,
 /// A layer box whose moving and covering pixels add up to this many prepares in the background
 /// (16 MP: about a 4096 × 4096 layer, a few tenths of a second to read and composite).
 const PREPARE_IN_BACKGROUND_PX: u64 = 16 << 20;
+
+/// From this many moving pixels the box opens before its preview is read (about 20 ms of reading).
+const OPEN_AT_ONCE_PX: u64 = 1 << 20;
 
 fn texture_limit(app: &PhotocraftApp, ctx: &egui::Context) -> usize {
     ctx.input(|i| i.max_texture_side).max(app.gpu.as_ref().map_or(1, |g| g.max_texture_side()))
@@ -687,7 +698,7 @@ pub fn begin_placed(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), 
     if app.session.prefs().general.skip_transform_when_placing {
         return Ok(());
     }
-    begin(app, ctx)?;
+    begin_with(app, ctx, Entry::Placed)?;
     mark_made(app, MadeLayer::Place);
     Ok(())
 }

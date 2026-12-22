@@ -608,15 +608,16 @@ impl ColorDistance {
     }
 
     fn rgb_levels(self, p: [i32; 4], seed: [i32; 4]) -> i32 {
-        let d = [0, 1, 2].map(|c| p[c].saturating_sub(seed[c]));
-        let largest = d.iter().fold(0, |m, v| m.max(v.saturating_abs()));
+        // Spelled out per channel: this runs several times per pixel of the canvas.
+        let d = [p[0].saturating_sub(seed[0]), p[1].saturating_sub(seed[1]), p[2].saturating_sub(seed[2])];
+        let largest = d[0].saturating_abs().max(d[1].saturating_abs()).max(d[2].saturating_abs());
         match self {
-            Self::Spread if p[3] == 255 && seed[3] == 255 => d.iter().fold(0, |m, v| m.max(*v)).saturating_sub(d.iter().fold(0, |m, v| m.min(*v))),
+            Self::Spread if p[3] == 255 && seed[3] == 255 => d[0].max(d[1]).max(d[2]).max(0).saturating_sub(d[0].min(d[1]).min(d[2]).min(0)),
             Self::HalvedPairs if p[3] == 255 && seed[3] == 255 => {
                 // Halves round towards minus infinity, as in the reference.
-                let half = |c: [i32; 4], i: usize, j: usize| c[i].saturating_sub(c[j]).div_euclid(2);
-                let pairs = [(0, 1), (1, 2), (2, 0)].map(|(i, j)| (half(p, i, j) - half(seed, i, j)).abs());
-                largest.max(2 * pairs.into_iter().max().unwrap_or(0))
+                let half = |a: i32, b: i32| a.saturating_sub(b) >> 1;
+                let pair = |i: usize, j: usize| (half(p[i], p[j]) - half(seed[i], seed[j])).abs();
+                largest.max(2 * pair(0, 1).max(pair(1, 2)).max(pair(2, 0)))
             }
             Self::LargestChannel | Self::Spread | Self::HalvedPairs => largest,
         }
@@ -820,6 +821,9 @@ fn region_by_rule(
     )
 }
 
+/// Rows whose matches [`region_levels_by_rule`]'s contiguous fill works out together.
+const MATCH_BAND: usize = 128;
+
 #[allow(clippy::too_many_arguments)]
 fn region_levels_by_rule(
     len: usize,
@@ -890,30 +894,53 @@ fn region_levels_by_rule(
     let mut marks = vec![0u8; w * h];
     let (mut bx0, mut by0, mut bx1, mut by1) = (usize::MAX, usize::MAX, 0usize, 0usize);
     if contiguous {
-        // Span fill: fill a run, then scan the rows above and below it for new seeds.
+        // Span fill: fill a run, then scan the rows above and below it for new seeds. Each pixel is
+        // looked at up to three times, so which ones match is worked out once, a band of rows at a
+        // time on all cores, when the fill first reaches the band.
+        let mut open = vec![0u8; w * h];
+        let mut ready = vec![false; h.div_ceil(MATCH_BAND)];
+        let mut reach = |open: &mut [u8], y: usize| {
+            let band = y / MATCH_BAND;
+            if std::mem::replace(&mut ready[band], true) {
+                return;
+            }
+            let first = band * MATCH_BAND;
+            let rows = &mut open[first * w..((first + MATCH_BAND) * w).min(w * h)];
+            let fill = |(k, row): (usize, &mut [u8])| {
+                let at = (first + k) * w;
+                row.iter_mut().enumerate().for_each(|(x, m)| *m = u8::from(similar(at + x) && inside(at + x)));
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use rayon::prelude::*;
+                rows.par_chunks_mut(w).enumerate().for_each(fill);
+            }
+            #[cfg(target_arch = "wasm32")]
+            rows.chunks_mut(w).enumerate().for_each(fill);
+        };
+        // A filled pixel is closed (0), so one byte says both "matches" and "not filled yet".
         let mut stack = vec![((seed.0 - area.x0) as usize, (seed.1 - area.y0) as usize)];
+        reach(&mut open, (seed.1 - area.y0) as usize);
         while let Some((x, y)) = stack.pop() {
             let row = y * w;
-            if marks[row + x] != 0 {
+            if open[row + x] == 0 {
                 continue;
             }
-            let (mut l, mut r) = (x, x);
-            while l > 0 && marks[row + l - 1] == 0 && similar(row + l - 1) && inside(row + l - 1) {
-                l -= 1;
-            }
-            while r + 1 < w && marks[row + r + 1] == 0 && similar(row + r + 1) && inside(row + r + 1) {
-                r += 1;
-            }
+            let line = &open[row..row + w];
+            let l = line[..x].iter().rposition(|m| *m == 0).map_or(0, |i| i + 1);
+            let r = line[x..].iter().position(|m| *m == 0).map_or(w, |i| x + i) - 1;
+            open[row + l..=row + r].fill(0);
             marks[row + l..=row + r].fill(255);
             (bx0, bx1, by0, by1) = (bx0.min(l), bx1.max(r), by0.min(y), by1.max(y));
             for ny in [y.wrapping_sub(1), y + 1] {
                 if ny >= h {
                     continue;
                 }
+                reach(&mut open, ny);
                 let nrow = ny * w;
                 let mut in_run = false;
                 for nx in l..=r {
-                    let ok = marks[nrow + nx] == 0 && similar(nrow + nx) && inside(nrow + nx);
+                    let ok = open[nrow + nx] != 0;
                     if ok && !in_run {
                         stack.push((nx, ny));
                     }
@@ -957,13 +984,14 @@ fn region_levels_by_rule(
     let mut mask = vec![0u8; bw * (y1 - y0)];
     let fill_row = |yy: usize, out: &mut [u8]| {
         let y = y0 + yy;
-        for (xx, o) in out.iter_mut().enumerate() {
+        if let Some(row) = marks.get(y * w + x0..y * w + x1) {
+            out.copy_from_slice(row);
+        }
+        // Same rule as `magic_wand`: the region stays fully selected; a pixel just outside
+        // it gets a fringe by how far its colour is past the tolerance.
+        for (xx, o) in out.iter_mut().enumerate().filter(|_| anti_alias) {
             let x = x0 + xx;
-            let v = at(x, y);
-            *o = v;
-            // Same rule as `magic_wand`: the region stays fully selected; a pixel just outside
-            // it gets a fringe by how far its colour is past the tolerance.
-            if anti_alias && v == 0 && touches_region(x, y, w, h, |nx, ny| at(nx, ny) != 0) {
+            if *o == 0 && touches_region(x, y, w, h, |nx, ny| at(nx, ny) != 0) {
                 let p = px(y * w + x);
                 *o = fringe_coverage((distance.rgb_levels(p, target) - tol) as f32, p[3].min(target[3]) as f32);
             }

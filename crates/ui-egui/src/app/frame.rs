@@ -149,7 +149,7 @@ impl PhotocraftApp {
         // The main window's file drops reach `open_dropped` through the tab strip's drop target, or
         // the document area's window-wide one (`canvas::window_drop`), and the runtime repaints
         // while files hover.
-        crate::file_open::log_drag_over(ctx, ctx.input(|i| i.raw.hovered_files.len()));
+        crate::file_open::drag_over(self, ctx);
         self.place_next_dropped(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         let capture_unissued = self.poll_captures(ctx);

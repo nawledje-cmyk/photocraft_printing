@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::{premultiply, unpremultiply};
 
+mod opaque;
+pub use opaque::reduce_opaque_rgba8;
+
 /// Resampling method (Photoshop's Image Size options, and Lanczos).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]

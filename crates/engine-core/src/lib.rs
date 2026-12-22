@@ -46,6 +46,7 @@ pub use param_check::{check_command_parameter_keys, is_incomplete};
 pub mod param_schema;
 pub mod pixel_fill;
 mod pixels;
+pub mod prefetch;
 pub mod prefs;
 pub mod preset_store;
 pub mod presets;

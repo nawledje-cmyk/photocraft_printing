@@ -90,7 +90,7 @@ pub(crate) fn folder_error(path: &std::path::Path) -> Option<String> {
 /// with the line `open_dropped` logs for a drop, it shows how far a drag got: nothing logged
 /// means the operating system never offered the files to PhotoCraft (a window running as
 /// administrator is not offered files from a File Explorer that isn't, #10492).
-pub(crate) fn log_drag_over(ctx: &egui::Context, hovering: usize) {
+fn log_drag_over(ctx: &egui::Context, hovering: usize) {
     let id = egui::Id::unique("log-drag-over");
     let was = ctx.data_mut(|d| d.get_temp::<bool>(id).unwrap_or(false));
     if (hovering > 0) != was {
@@ -99,6 +99,32 @@ pub(crate) fn log_drag_over(ctx: &egui::Context, hovering: usize) {
             log::info!("{hovering} file(s) dragged over the window");
         }
     }
+}
+
+/// Files held over the window: logged, and their pictures decoded ahead on workers
+/// (`photocraft_engine::prefetch`), so dropping them on the canvas places them at once.
+pub(crate) fn drag_over(app: &PhotocraftApp, ctx: &egui::Context) {
+    let (paths, count, dropped) = ctx.input(|i| {
+        let paths: Vec<String> = i.raw.hovered_files.iter().filter_map(|f| f.path.as_ref()?.to_str().map(str::to_owned)).collect();
+        (paths, i.raw.hovered_files.len(), !i.raw.dropped_files.is_empty())
+    });
+    log_drag_over(ctx, count);
+    let id = egui::Id::unique("drag-over-paths");
+    let before = ctx.data_mut(|d| d.get_temp::<Vec<String>>(id)).unwrap_or_default();
+    if before == paths {
+        if paths.is_empty() {
+            photocraft_engine::prefetch::expire();
+        }
+        return;
+    }
+    if !paths.is_empty() {
+        if app.background_jobs && app.session.active().is_some() {
+            photocraft_engine::prefetch::warm(&paths, app.session.prefs());
+        }
+    } else if !dropped {
+        photocraft_engine::prefetch::forget();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, paths));
 }
 
 /// A file dropped on the canvas, waiting its turn to be placed in the document it was dropped on

@@ -18,6 +18,13 @@ const BAND_BYTES: usize = 32 << 20;
 /// is faster, and the memory the stream saves is small.
 const STREAM_MIN_BYTES: u64 = 32 << 20;
 
+/// Decoded size from which a JPEG is streamed ([`import_jpeg_streamed`]) with `available` bytes
+/// free: a sixth of them, at most 256 MB (an 85 MP photo). The whole-image decode holds the image
+/// and its tiles (four bytes a pixel for three) at once.
+fn jpeg_stream_min(available: Option<u64>) -> u64 {
+    available.map_or(256 << 20, |free| (free / 6).min(256 << 20))
+}
+
 #[cfg(test)]
 thread_local! {
     /// Called on this thread just before a layered TIFF's composite is decoded. A test proves
@@ -176,7 +183,9 @@ fn import_flat_impl_with_options(
             import_png_streamed(name, bytes, opts, ctl, min).map_err(|e| crate::png_size::refusal(bytes, &decode_limits(opts), e))?
         }
         // A baseline JPEG is decoded straight into the tiles too, a few lines of MCUs at a time.
-        Some(min) if format == Some(Format::Jpeg) => import_jpeg_streamed(name, bytes, opts, ctl, min)?,
+        // It takes several times as long as the whole-image decode, so it is for the sizes where
+        // holding the decoded image as well matters.
+        Some(min) if format == Some(Format::Jpeg) => import_jpeg_streamed(name, bytes, opts, ctl, min.max(jpeg_stream_min(crate::memory::available())))?,
         _ => None,
     };
     let (mut r, img) = match streamed {

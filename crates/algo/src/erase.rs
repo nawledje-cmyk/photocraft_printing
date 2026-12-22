@@ -176,8 +176,16 @@ pub fn magic_erase(target: &mut Surface, region: &Region, amount: f32, selection
         let w = r.width() as usize;
         let cov = |x: i32, y: i32| region.mask.get((y - bbox.y0) as usize * bw + (x - bbox.x0) as usize).copied().unwrap_or(0);
         // Skip tiles the region doesn't touch.
-        if !(r.y0..r.y1).any(|y| (r.x0..r.x1).any(|x| cov(x, y) != 0)) {
+        let row = |y: i32| {
+            let at = (y - bbox.y0) as usize * bw + (r.x0 - bbox.x0) as usize;
+            region.mask.get(at..at + w).unwrap_or_default()
+        };
+        if !(r.y0..r.y1).any(|y| row(y).iter().any(|c| *c != 0)) {
             return None;
+        }
+        // A tile wholly in the region, erased in full: the empty pixel all over.
+        if lock.is_none() && amount >= 1.0 && selection.is_none() && (r.y0..r.y1).all(|y| row(y).iter().all(|c| *c == 255)) {
+            return Some((r, vec![0; w * r.height() as usize * bpp]));
         }
         let mut bytes = src.to_interleaved(r);
         let sel = selection.map(|s| (s.channels(), s.read_region(r)));
@@ -201,9 +209,10 @@ pub fn magic_erase(target: &mut Surface, region: &Region, amount: f32, selection
                             write_sample(px, sample, ch, v + (t - v) * k);
                         }
                     }
+                    (None, Some(_)) if k >= 1.0 => px.fill(0),
                     (None, Some(a)) => {
                         let v = read_sample(px, sample, a) * (1.0 - k);
-                        if k >= 1.0 || v <= 0.0 {
+                        if v <= 0.0 {
                             // Fully erased pixels become the empty pixel, so tiles can be pruned.
                             px.fill(0);
                         } else {

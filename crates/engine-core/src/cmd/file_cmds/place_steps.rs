@@ -88,6 +88,17 @@ impl PlaceSteps {
     fn advance(&mut self, ctx: &JobCtx, deadline: Instant) -> Result<Option<Prepared>> {
         match std::mem::replace(&mut self.stage, Stage::Spent) {
             Stage::Decode => {
+                // Decoded while it was dragged over the window.
+                if let PlaceFile::Path(path) = &self.input.file
+                    && !self.fine
+                    && self.input.params.get("page").is_none()
+                    && let Some(ahead) = crate::prefetch::take(path, &self.input.opts, &|| ctx.check().is_err())
+                {
+                    self.bytes = ahead.bytes;
+                    self.admit()?;
+                    self.decoded(ahead.imported, false, ctx)?;
+                    return Ok(None);
+                }
                 self.read(ctx)?;
                 let input = &self.input;
                 let bytes = &self.bytes;
@@ -148,6 +159,11 @@ impl PlaceSteps {
                 Arc::new(bytes)
             }
         };
+        self.admit()
+    }
+
+    /// The file's bytes are in: refuses a place that cannot fit in memory.
+    fn admit(&mut self) -> Result<()> {
         self.input.apply_page(&self.bytes)?;
         let (name, fmt) = (&self.input.name, self.input.fmt);
         crate::memory_gate::ensure(&format!("place \u{201c}{}\u{201d}", file_name(name)), crate::memory_gate::place_need(&self.bytes, fmt.bytes_per_pixel()))?;
@@ -245,6 +261,15 @@ impl PlaceSteps {
         // than Bicubic's two; the smart object re-renders from its source in Bicubic once it is
         // transformed.
         let fast = scale < 1.0 && self.input.params.get("fast").and_then(Value::as_bool).unwrap_or(false);
+        // An opaque photo goes straight to where it lands, reduced in fixed point.
+        let at = (self.plan.dx.round() as i32, self.plan.dy.round() as i32);
+        if fast
+            && !self.fine
+            && let Some(px) = photocraft_algo::resample::reduce_opaque_rgba8(&px, (self.plan.w as u32, self.plan.h as u32), scale, at)
+        {
+            self.stage = Stage::Finish(Some(px));
+            return;
+        }
         let resample = if fast { Resample::Bilinear } else { Resample::Bicubic };
         if (scale - 1.0).abs() <= 1e-9 {
             self.fitted(px);
