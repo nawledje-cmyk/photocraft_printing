@@ -463,7 +463,8 @@ fn the_warp_accelerator_is_offered_affine_rgba8_warps_only() {
     let out = warp_surface_with_accelerator(&src, r, &half, Interp::Bicubic, &accel).expect("offered");
     let (len, dst, scale, edge, bicubic) = seen.lock().unwrap()[0];
     assert_eq!(len, 40 * 20 * 4);
-    assert_eq!(dst, warp_output_bounds(r, &half).unwrap());
+    // The pixels the CPU keeps: a straight 8-bit reduction has hard, rounded edges (#25183).
+    assert_eq!(dst, warp_surface_cpu(&src, r, &half, Interp::Bicubic).unwrap().content_bounds());
     assert!((scale - 0.5).abs() < 1e-9 && bicubic);
     assert_eq!(edge, [0.0, 0.0, 20.0, 10.0], "the reduced source: 5..25 × 10..20");
     assert_eq!(out.content_bounds(), dst);

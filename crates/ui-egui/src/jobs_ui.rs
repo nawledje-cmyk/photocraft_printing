@@ -827,9 +827,8 @@ fn stopped_with_report(e: &JobEvent) -> bool {
         && matches!(&e.outcome, JobOutcome::Done(result) if result.get("cancelled").and_then(Value::as_bool) == Some(true))
 }
 
-/// Handles one finished job: optional completion beep, waiting control replies, and the
-/// command-specific open, save, transform and recovery paths.
-fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
+/// Logs how long a job took and tells an action's pop-up how its print went.
+fn note_ended(app: &mut PhotocraftApp, e: &JobEvent) {
     // Help › Performance Logging: how long each background job took (a Free Transform's apply,
     // a filter, a save), start to applied.
     if crate::frame_stages::logging()
@@ -847,6 +846,12 @@ fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
         };
         crate::action_notice::print_ended(app, error);
     }
+}
+
+/// Handles one finished job: optional completion beep, waiting control replies, and the
+/// command-specific open, save, transform and recovery paths.
+fn on_event(app: &mut PhotocraftApp, ctx: &egui::Context, e: JobEvent) {
+    note_ended(app, &e);
     let cancelled_batch = stopped_with_report(&e);
     if let Some(index) = app.jobs.batch_folder_jobs.iter().position(|(id, _)| *id == e.id) {
         let (_, output) = app.jobs.batch_folder_jobs.remove(index);

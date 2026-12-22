@@ -995,6 +995,36 @@ fn warp(
     warp_on_cpu(src, src_rect, h, interp, clip, ctl, mode)
 }
 
+/// Adds the 4 × 4 pixels of `px` from offset `first` (rows `stride` apart, `n` channels), weighted
+/// by `wx` and `wy`, to `acc`: the taps of one Bicubic sample, in the order and with the weights
+/// the general path uses.
+fn sum_block(px: &[f32], first: usize, stride: usize, n: usize, wx: &[f64; 4], wy: &[f64; 4], acc: &mut [f64; 8]) {
+    let rows = wy.iter().enumerate().filter_map(|(j, wyj)| Some((px.get(first + j * stride..first + j * stride + 4 * n)?, wyj)));
+    if n == 4 {
+        // RGBA / CMY+alpha: four fixed lanes the compiler keeps in registers.
+        let mut a4 = [0.0f64; 4];
+        for (block, wyj) in rows {
+            for (tap, wxi) in block.as_chunks::<4>().0.iter().zip(wx) {
+                let k = wxi * wyj;
+                a4[0] += f64::from(tap[0]) * k;
+                a4[1] += f64::from(tap[1]) * k;
+                a4[2] += f64::from(tap[2]) * k;
+                a4[3] += f64::from(tap[3]) * k;
+            }
+        }
+        acc[..4].copy_from_slice(&a4);
+        return;
+    }
+    for (block, wyj) in rows {
+        for (tap, wxi) in block.chunks_exact(n).zip(wx) {
+            let k = wxi * wyj;
+            for (s, v) in acc.iter_mut().zip(tap) {
+                *s += f64::from(*v) * k;
+            }
+        }
+    }
+}
+
 /// A cancelled `ctl` skips the remaining tiles; the caller discards the result.
 fn warp_on_cpu(
     src: &Surface,
@@ -1301,38 +1331,9 @@ fn warp_on_cpu(
                             let (ix, iy) = (floor_i32(u), floor_i32(v));
                             let (wx, wy) = (bicubic(u - f64::from(ix)), bicubic(v - f64::from(iy)));
                             if ix > lo_x && ix.saturating_add(2) <= hi_x && iy > lo_y && iy.saturating_add(2) <= hi_y {
-                                // All 16 taps inside the source and the window (most pixels): read
-                                // the 4 × 4 block directly, in the same order and with the same
-                                // weights as below.
+                                // All 16 taps inside the source and the window (most pixels).
                                 let first = ((iy - 1 - foot.y0) as usize * fw + (ix - 1 - foot.x0) as usize) * n;
-                                let stride = fw * n;
-                                if n == 4 {
-                                    // RGBA / CMY+alpha: four fixed lanes the compiler keeps in registers.
-                                    let mut a4 = [0.0f64; 4];
-                                    for (j, wyj) in wy.iter().enumerate() {
-                                        let start = first + j * stride;
-                                        let Some(block) = px.get(start..start + 16) else { continue };
-                                        for (tap, wxi) in block.as_chunks::<4>().0.iter().zip(wx) {
-                                            let k = wxi * wyj;
-                                            a4[0] += f64::from(tap[0]) * k * 1.0;
-                                            a4[1] += f64::from(tap[1]) * k * 1.0;
-                                            a4[2] += f64::from(tap[2]) * k * 1.0;
-                                            a4[3] += f64::from(tap[3]) * k * 1.0;
-                                        }
-                                    }
-                                    acc[..4].copy_from_slice(&a4);
-                                } else {
-                                    for (j, wyj) in wy.iter().enumerate() {
-                                        let start = first + j * stride;
-                                        let Some(block) = px.get(start..start + 4 * n) else { continue };
-                                        for (tap, wxi) in block.chunks_exact(n).zip(wx) {
-                                            let k = wxi * wyj;
-                                            for (s, v) in acc.iter_mut().zip(tap) {
-                                                *s += f64::from(*v) * k * 1.0;
-                                            }
-                                        }
-                                    }
-                                }
+                                sum_block(&px, first, fw * n, n, &wx, &wy, &mut acc);
                             } else {
                                 // The 4 × 4 taps' offsets in the window, found once per pixel instead
                                 // of per tap and channel (the same samples and sums as `clamped`).

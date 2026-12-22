@@ -659,6 +659,17 @@ fn filter_layer_options(app: &mut PhotocraftApp) -> Option<EngineResult<Value>> 
     })
 }
 
+/// Help › Performance Logging: switches the log's timing lines on or off, and says which.
+fn toggle_performance_logging(app: &mut PhotocraftApp) -> Value {
+    let on = !app.ui.perf_logging;
+    app.ui.perf_logging = on;
+    crate::frame_stages::set_logging(on);
+    log::info!("performance logging {}", if on { "on" } else { "off" });
+    app.ui.status = if on { tl!("Performance logging is on") } else { tl!("Performance logging is off") }.to_string();
+    app.ui.status_error = false;
+    json!(on)
+}
+
 fn invoke_unguarded_typed(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: Value) -> EngineResult<Value> {
     #[cfg(test)]
     DISPATCHED.with(|log| log.borrow_mut().push(id.to_owned()));
@@ -721,15 +732,7 @@ fn invoke_unguarded_typed(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str
             Ok(Value::Null)
         }
         "help.about" => Ok(dialog_reply(crate::credits::open_about(app, Default::default()))),
-        "help.performanceLogging" => {
-            app.ui.perf_logging = !app.ui.perf_logging;
-            crate::frame_stages::set_logging(app.ui.perf_logging);
-            let on = app.ui.perf_logging;
-            log::info!("performance logging {}", if on { "on" } else { "off" });
-            app.ui.status = if on { tl!("Performance logging is on") } else { tl!("Performance logging is off") }.to_string();
-            app.ui.status_error = false;
-            Ok(json!(on))
-        }
+        "help.performanceLogging" => Ok(toggle_performance_logging(app)),
         "help.systemInfo" => {
             let dialog = crate::credits::open_system_info(app);
             Ok(json!({"dialog": dialog.value().to_string(), "info": crate::gpu_status::system_info_json(app)}))
