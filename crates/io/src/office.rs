@@ -46,7 +46,9 @@ pub fn to_pdf(name: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), IoErro
     let converted = std::panic::catch_unwind(|| office2pdf::convert_bytes(bytes, format, &options))
         .map_err(|_| IoError::Read(format!("{name}: the document couldn't be laid out (internal error in the converter)")))?;
     let r = converted.map_err(|e| match e {
-        ConvertError::UnsupportedEncryption => IoError::Unsupported(format!("{name}: the document is password-protected; save an unprotected copy and open that")),
+        ConvertError::UnsupportedEncryption => {
+            IoError::Unsupported(format!("{name}: the document is password-protected; save an unprotected copy and open that"))
+        }
         ConvertError::UnsupportedFormat(m) => IoError::Unsupported(format!("{name}: {m}")),
         e => IoError::Read(format!("{name}: {e}")),
     })?;

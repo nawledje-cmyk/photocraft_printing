@@ -48,6 +48,7 @@ mod fx;
 pub mod health;
 pub mod plan;
 mod prefix;
+mod suffix;
 pub mod timing;
 #[cfg(not(target_arch = "wasm32"))]
 mod warp;
@@ -64,11 +65,11 @@ use photocraft_raster::{Surface, Tile};
 
 pub use camera_raw::{CAMERA_RAW_SHADER, CameraRawDevelop};
 pub use camera_raw_tone::{CAMERA_RAW_FILTERS_SHADER, CAMERA_RAW_TONE_SHADER};
-#[cfg(not(target_arch = "wasm32"))]
-pub use warp::{GpuWarp, WARP_REDUCE_SHADER, WARP_SHADER};
 pub use health::{DeviceHealth, Fault};
 pub use plan::{Kernel, Plan, Role, Unsupported, plan};
 pub use timing::{GpuTimer, GpuTiming};
+#[cfg(not(target_arch = "wasm32"))]
+pub use warp::{GpuWarp, WARP_REDUCE_SHADER, WARP_SHADER};
 
 /// GPU compositor. Create once per device; call [`Compositor::render`] per refresh.
 pub struct Compositor {
@@ -77,12 +78,15 @@ pub struct Compositor {
     residents: HashMap<ResKey, Resident>,
     fx: HashMap<FxKey, FxEntry>,
     prefix: prefix::Prefix,
+    /// The stack above a repeatedly edited layer, cached as three renders of it.
+    suffix: suffix::Suffix,
+    foreground_composite_caching: bool,
     /// Effect temporaries (R32F, region sized) and the frame they were last used.
     temps: Vec<(Tex, u64)>,
     patterns: HashMap<String, CachedPattern>,
-    /// The colour mode of the document being encoded: patterns paint in it
+    /// How the document being encoded takes its patterns' colours: they paint in it
     /// (`photocraft_compose::pattern::pattern_rgba`).
-    pattern_mode: photocraft_color::ColorMode,
+    pattern_space: photocraft_compose::pattern::PatternSpace,
     /// The document being encoded, which owns the patterns it paints with.
     pattern_doc: DocId,
     /// GPU memory pattern textures may hold ([`PATTERN_BUDGET`] by default).

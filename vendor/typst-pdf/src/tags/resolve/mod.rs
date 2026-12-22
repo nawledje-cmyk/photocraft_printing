@@ -404,6 +404,8 @@ fn element_kind(tag: &TagKind) -> ElementKind {
         TagKind::Title(_) => ElementKind::Block,
         // Mapped to `Span`.
         TagKind::Strong(_) | TagKind::Em(_) => ElementKind::Inline,
+        // Never made by typst.
+        TagKind::Custom(_) => ElementKind::Grouping,
     }
 }
 
@@ -555,5 +557,6 @@ fn tag_name(tag: &TagKind) -> &'static str {
         TagKind::Title(_) => "title (Title)",
         TagKind::Strong(_) => "strong (Strong/Span)",
         TagKind::Em(_) => "emph (Em/Span)",
+        TagKind::Custom(_) => "custom element",
     }
 }

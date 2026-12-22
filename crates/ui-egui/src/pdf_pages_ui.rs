@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use photocraft_engine::color_cmds::ColorExt as _;
+
 use crate::PhotocraftApp;
 
 /// Thumbnail size, in pixels (drawn at half that in points on a 2× screen).
@@ -83,6 +85,30 @@ struct Waiting {
 pub(crate) struct PdfPages {
     pub(crate) picker: Option<Picker>,
     queue: VecDeque<Waiting>,
+    /// Files being read and looked into on workers ([`probe`]).
+    probing: Vec<Receiver<Probed>>,
+}
+
+/// Where a file looked into in the background goes when it needs no window.
+pub(crate) enum Then {
+    /// Opens as a document from its path.
+    Open { slot: Option<usize>, order: Option<crate::jobs_ui::OpenOrder> },
+    /// Is placed on this document (dropped on its canvas).
+    Place(photocraft_doc::DocId),
+}
+
+/// A file read and looked into ([`probe`]).
+struct Probed {
+    path: String,
+    then: Then,
+    read: Result<Look, String>,
+}
+
+enum Look {
+    /// It shows the window first.
+    Window(Waiting),
+    /// It opens or is placed as any other file: its contents.
+    Plain(Vec<u8>),
 }
 
 /// Whether `bytes` goes through the window: a PDF with more than one page (its count), or a
@@ -107,14 +133,76 @@ pub(crate) fn intercept(app: &mut PhotocraftApp, name: &str, bytes: &[u8], purpo
     if app.automation_input {
         return false;
     }
-    let waiting = |pages, locked, office| Waiting { name: name.to_string(), bytes: Arc::new(bytes.to_vec()), purpose, pages, locked, office };
-    if is_office(name, bytes) {
-        app.pdf_pages.queue.push_back(waiting(0, false, true));
-        return true;
-    }
-    let Some((pages, locked)) = needs_window(bytes) else { return false };
-    app.pdf_pages.queue.push_back(waiting(pages, locked, false));
+    let Some((pages, locked, office)) = window_for(name, bytes) else { return false };
+    app.pdf_pages.queue.push_back(Waiting { name: name.to_string(), bytes: Arc::new(bytes.to_vec()), purpose, pages, locked, office });
     true
+}
+
+/// The window a file's contents need: its pages (0: not known yet), whether it is locked, and
+/// whether it is an Office file. `None` when it opens as any other file does.
+fn window_for(name: &str, bytes: &[u8]) -> Option<(usize, bool, bool)> {
+    if is_office(name, bytes) {
+        return Some((0, false, true));
+    }
+    needs_window(bytes).map(|(pages, locked)| (pages, locked, false))
+}
+
+/// [`intercept`] for a file still on disk: a worker reads it and counts its pages (hundreds of
+/// milliseconds for a large PDF, which froze the window), then [`show`] opens the page picker or
+/// goes on with `then`. False when it can't run in the background: read it here instead.
+pub(crate) fn probe(app: &mut PhotocraftApp, path: &str, then: Then) -> bool {
+    if app.automation_input || !app.background_jobs || cfg!(target_arch = "wasm32") {
+        return false;
+    }
+    let name = crate::file_open::display_name(path);
+    let purpose = match &then {
+        Then::Open { .. } => Purpose::Open,
+        Then::Place(doc) => Purpose::Place(*doc),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (path, repaint, file) = (path.to_string(), app.ctx().clone(), name.clone());
+    let started = spawn("pdf-probe", move || {
+        let read = photocraft_format::read_file(std::path::Path::new(&path)).map_err(|e| e.to_string()).map(|bytes| match window_for(&file, &bytes) {
+            Some((pages, locked, office)) => Look::Window(Waiting { name: file, bytes: Arc::new(bytes), purpose, pages, locked, office }),
+            None => Look::Plain(bytes),
+        });
+        let _ = tx.send(Probed { path, then, read });
+        repaint.request_repaint();
+    });
+    if started {
+        app.pdf_pages.probing.push(rx);
+        app.ui.status = crate::i18n::fmt(tl!("Reading {name}…"), &[("name", &name)]);
+        app.ui.status_error = false;
+    }
+    started
+}
+
+/// The files looked into since the last frame.
+fn probed(app: &mut PhotocraftApp) {
+    let mut landed = Vec::new();
+    app.pdf_pages.probing.retain(|rx| match rx.try_recv() {
+        Ok(p) => {
+            landed.push(p);
+            false
+        }
+        Err(TryRecvError::Empty) => true,
+        Err(TryRecvError::Disconnected) => false,
+    });
+    for Probed { path, then, read } in landed {
+        let name = crate::file_open::display_name(&path);
+        match (read, then) {
+            (Ok(Look::Window(w)), _) => app.pdf_pages.queue.push_back(w),
+            (Ok(Look::Plain(bytes)), Then::Place(doc)) => app.queue_drop(doc, crate::file_open::DropPlace::Read(name, bytes)),
+            (Ok(Look::Plain(_)), Then::Open { slot, order }) => {
+                let source = photocraft_engine::jobs::OpenSource::Path(path.clone());
+                if let Err(e) = crate::jobs_ui::start_open(app, &name, Some(path.clone()), source, slot, order) {
+                    app.open_failed(&path, &e);
+                }
+            }
+            (Err(e), Then::Place(_)) => app.place_failed(&name, &e),
+            (Err(e), Then::Open { .. }) => app.open_failed(&path, &e),
+        }
+    }
 }
 
 /// A Word, Excel or PowerPoint file (desktop only).
@@ -319,7 +407,7 @@ fn arrived(app: &mut PhotocraftApp, name: &str, purpose: Purpose, index: usize, 
     };
     match purpose {
         Purpose::Open => {
-            let question = app.session.color.open_question(&doc);
+            let question = app.session.color().open_question(&doc);
             crate::dialogs::open_prompt::arrive(
                 app,
                 crate::dialogs::open_prompt::Held {
@@ -347,6 +435,9 @@ fn arrived(app: &mut PhotocraftApp, name: &str, purpose: Purpose, index: usize, 
 
 /// Per frame: the next PDF's window, its thumbnails and loaded pages, and the window itself.
 pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    if !app.pdf_pages.probing.is_empty() {
+        probed(app);
+    }
     if app.pdf_pages.picker.is_none()
         && let Some(w) = app.pdf_pages.queue.pop_front()
     {
@@ -475,7 +566,13 @@ fn window(app: &mut PhotocraftApp, ctx: &egui::Context, p: &mut Picker) -> bool 
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(CELL, CELL + 22.0), egui::Sense::click());
                     let selected = p.selected.contains(&i);
                     let painter = ui.painter_at(rect);
-                    let fill = if selected { t.accent_soft } else if response.hovered() { t.hover } else { t.field };
+                    let fill = if selected {
+                        t.accent_soft
+                    } else if response.hovered() {
+                        t.hover
+                    } else {
+                        t.field
+                    };
                     painter.rect_filled(rect, t.radius, fill);
                     let stroke = if selected { egui::Stroke::new(2.5, t.accent) } else { egui::Stroke::new(1.0, t.field_border) };
                     painter.rect_stroke(rect, t.radius, stroke, egui::StrokeKind::Inside);

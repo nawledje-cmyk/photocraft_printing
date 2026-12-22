@@ -3,9 +3,8 @@ name: Android build
 # Builds PhotoCraft for Android (the browser build in a full-screen WebView app, see
 # packaging/android/package.sh) and publishes the APK as the `android-latest` release of this
 # repository, replacing the previous one.
+# Run by hand only (Actions › Android build › Run workflow): pushes build the Windows portable app.
 on:
-  push:
-    branches: [custom-action-shortcuts]
   workflow_dispatch:
 
 permissions:

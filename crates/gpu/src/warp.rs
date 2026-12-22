@@ -52,7 +52,8 @@ const POOL_BYTES: u64 = 384 << 20;
 fn pipeline(device: &wgpu::Device, label: &str, source: &str, uniform: u64) -> (wgpu::ComputePipeline, wgpu::BindGroupLayout) {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
     let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
-    let storage = |read_only: bool| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None };
+    let storage =
+        |read_only: bool| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None };
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &[
@@ -61,7 +62,8 @@ fn pipeline(device: &wgpu::Device, label: &str, source: &str, uniform: u64) -> (
             entry(2, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: NonZeroU64::new(uniform) }),
         ],
     });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+    let pipeline_layout =
+        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),
         layout: Some(&pipeline_layout),
@@ -205,11 +207,15 @@ impl GpuWarp {
             let across = self.pooled("pc_warp_reduce_x", bytes(rw, sh), storage);
             let reduced = self.pooled("pc_warp_reduce_y", bytes(rw, rh), storage);
             let axis = |input_origin: f64, output_origin: f64, vertical: bool| [f(input_origin), f(output_origin), f(k), if vertical { 1.0 } else { 0.0 }];
+            // Which ends of the axis repeat the edge pixel (see `WarpRequest::repeat`).
+            let side = |i: usize| u32::from(req.repeat[i]);
             let x_axis = axis(f64::from(req.src_rect.x0), rx0, false);
-            let horizontal = |row: u32, rows: u32| bytemuck::bytes_of(&ReduceParams { size: [sw, sh, rw, sh], axis: x_axis, band: [rows, row, 0, 0] }).to_vec();
+            let horizontal =
+                |row: u32, rows: u32| bytemuck::bytes_of(&ReduceParams { size: [sw, sh, rw, sh], axis: x_axis, band: [rows, row, side(0), side(2)] }).to_vec();
             self.dispatch(&Pass { stage: &self.reduce, input: &source, output: &across, width: rw, height: sh }, &horizontal, &mut last)?;
             let y_axis = axis(f64::from(req.src_rect.y0), ry0, true);
-            let vertical = |row: u32, rows: u32| bytemuck::bytes_of(&ReduceParams { size: [rw, sh, rw, rh], axis: y_axis, band: [rows, row, 0, 0] }).to_vec();
+            let vertical =
+                |row: u32, rows: u32| bytemuck::bytes_of(&ReduceParams { size: [rw, sh, rw, rh], axis: y_axis, band: [rows, row, side(1), side(3)] }).to_vec();
             self.dispatch(&Pass { stage: &self.reduce, input: &across, output: &reduced, width: rw, height: rh }, &vertical, &mut last)?;
             // u_reduced = k·(u + 0.5 + x0) − 0.5 − rx0, from the reduced image's corner.
             let (cx, cy) = (k * 0.5 - 0.5 + req.edge[0], k * 0.5 - 0.5 + req.edge[1]);
@@ -226,7 +232,7 @@ impl GpuWarp {
                 inv1: [f(inv[3]), f(inv[4]), f(inv[5]), 0.0],
                 size: [iw, ih, dw, row],
                 misc: [1.0, if req.bicubic { 1.0 } else { 0.0 }, f(foot[0]), f(foot[1])],
-                band: [rows, 0, 0, 0],
+                band: [rows, u32::from(req.hard_edges), 0, 0],
                 edge: edge.map(f),
             })
             .to_vec()
@@ -238,7 +244,9 @@ impl GpuWarp {
         last = Some(self.queue.submit([encoder.finish()]));
         let wanted = ..bytes(dw, dh);
         readback.slice(wanted).map_async(wgpu::MapMode::Read, |_| {});
-        self.device.poll(wgpu::PollType::Wait { submission_index: last, timeout: Some(std::time::Duration::from_secs(20)) }).map_err(|e| Unsupported(format!("GPU wait failed: {e}")))?;
+        self.device
+            .poll(wgpu::PollType::Wait { submission_index: last, timeout: Some(std::time::Duration::from_secs(20)) })
+            .map_err(|e| Unsupported(format!("GPU wait failed: {e}")))?;
         let out = {
             let data = readback.slice(wanted).get_mapped_range().map_err(|e| Unsupported(format!("GPU readback failed: {e:?}")))?;
             data.to_vec()
@@ -274,6 +282,8 @@ impl GpuWarp {
             ("bicubic 1.7× rotated", affine(1.7, 0.4), Interp::Bicubic, 3.0, 1.0),
             ("bilinear 1.3×", affine(1.3, 0.0), Interp::Bilinear, 2.0, 1.0),
             ("bicubic 0.6× rotated", affine(0.6, -0.3), Interp::Bicubic, 24.0, 3.0),
+            // A straight reduction: hard edges, the source's edge pixels repeated (#25183).
+            ("bicubic 0.6×", affine(0.6, 0.0), Interp::Bicubic, 24.0, 3.0),
         ] {
             let cpu = warp_surface_cpu(&src, src_rect, &hm, interp).map_err(|e| Unsupported(e.to_string()))?;
             let req = request(&src, src_rect, &hm, interp).ok_or_else(|| Unsupported(format!("{name}: no request")))?;
@@ -328,12 +338,25 @@ struct OwnedRequest {
     bicubic: bool,
     foot: [f64; 2],
     edge: [f64; 4],
+    hard_edges: bool,
+    repeat: [bool; 4],
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl OwnedRequest {
     fn as_request(&self) -> WarpRequest<'_> {
-        WarpRequest { src: &self.src, src_rect: self.src_rect, dst: self.dst, inv: self.inv, scale: self.scale, bicubic: self.bicubic, foot: self.foot, edge: self.edge }
+        WarpRequest {
+            src: &self.src,
+            src_rect: self.src_rect,
+            dst: self.dst,
+            inv: self.inv,
+            scale: self.scale,
+            bicubic: self.bicubic,
+            foot: self.foot,
+            edge: self.edge,
+            hard_edges: self.hard_edges,
+            repeat: self.repeat,
+        }
     }
 }
 
@@ -348,8 +371,18 @@ fn request(
     let captured = std::sync::Arc::new(std::sync::Mutex::new(None));
     let sink = captured.clone();
     let probe: photocraft_algo::transform::WarpAccelerator = std::sync::Arc::new(move |r: &WarpRequest<'_>| {
-        *sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(OwnedRequest { src: r.src.to_vec(), src_rect: r.src_rect, dst: r.dst, inv: r.inv, scale: r.scale, bicubic: r.bicubic, foot: r.foot, edge: r.edge });
+        *sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(OwnedRequest {
+            src: r.src.to_vec(),
+            src_rect: r.src_rect,
+            dst: r.dst,
+            inv: r.inv,
+            scale: r.scale,
+            bicubic: r.bicubic,
+            foot: r.foot,
+            edge: r.edge,
+            hard_edges: r.hard_edges,
+            repeat: r.repeat,
+        });
         None
     });
     let _ = photocraft_algo::transform::warp_surface_with_accelerator(src, src_rect, h, interp, &probe);

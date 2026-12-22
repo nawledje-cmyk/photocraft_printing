@@ -3,6 +3,7 @@
 //! the shortcut dispatch already runs; a key an action holds is the action's alone.
 
 use egui::Key;
+use photocraft_engine::actions_cmds::ActionsExt as _;
 use photocraft_engine::prefs::{normalize_shortcut, reserved_shortcut};
 
 use super::{SHORTCUT_PREFIX, assign_shortcut, shortcut_id};
@@ -26,7 +27,8 @@ pub(crate) struct KeyCapture {
 
 /// Open Set Key… for the action `name`.
 pub(crate) fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, name: &str) {
-    app.ui.actions.key_capture = Some(KeyCapture { name: name.to_string(), mods: egui::Modifiers::NONE, key: None, error: None, drawn: ctx.cumulative_pass_nr() });
+    app.ui.actions.key_capture =
+        Some(KeyCapture { name: name.to_string(), mods: egui::Modifiers::NONE, key: None, error: None, drawn: ctx.cumulative_pass_nr() });
 }
 
 /// Is Set Key… listening? The application's shortcuts wait until it is done, so the keys pressed
@@ -103,14 +105,35 @@ pub(crate) fn shortcut_text(key: Key, m: egui::Modifiers) -> Option<String> {
     normalize_shortcut(&parts.join("+"))
 }
 
+/// The row of the action called `name`: the selected one where names repeat, else the first.
+fn action_row(app: &PhotocraftApp, name: &str) -> Option<usize> {
+    let list = app.session.actions().list.actions();
+    super::selected_action_index(app).filter(|&i| list.get(i).is_some_and(|a| a.name == name)).or_else(|| list.iter().position(|a| a.name == name))
+}
+
+/// The id the action's shortcut is stored under.
+fn own_id(app: &PhotocraftApp, name: &str) -> Option<String> {
+    shortcut_id(app.session.actions().list.actions(), action_row(app, name)?)
+}
+
+/// The action's shortcut now ("" for none).
+fn current_key(app: &PhotocraftApp, name: &str) -> String {
+    own_id(app, name).and_then(|id| app.session.prefs().shortcuts.get(&id).cloned()).unwrap_or_default()
+}
+
 /// What else `shortcut` runs now (another action or a menu command), to say so before the action
 /// takes the key over.
 fn owner(app: &PhotocraftApp, name: &str, shortcut: &str) -> Option<String> {
     let key = normalize_shortcut(shortcut)?;
     let same = |s: &str| normalize_shortcut(s).as_deref() == Some(key.as_str());
-    let own = shortcut_id(name);
+    let own = own_id(app, name);
     let prefs = app.session.prefs();
-    if let Some(other) = prefs.shortcuts.iter().find(|(id, k)| id.starts_with(SHORTCUT_PREFIX) && **id != own && same(k)).and_then(|(id, _)| id.strip_prefix(SHORTCUT_PREFIX)) {
+    if let Some(other) = prefs
+        .shortcuts
+        .iter()
+        .find(|(id, k)| id.starts_with(SHORTCUT_PREFIX) && Some(id.as_str()) != own.as_deref() && same(k))
+        .and_then(|(id, _)| id.strip_prefix(SHORTCUT_PREFIX))
+    {
         return Some(crate::i18n::fmt(tl!("the action \"{name}\""), &[("name", other)]));
     }
     crate::menu_catalog::CATALOG.iter().find_map(|(_, label, _, id)| {
@@ -122,7 +145,7 @@ fn owner(app: &PhotocraftApp, name: &str, shortcut: &str) -> Option<String> {
 /// The selected action's shortcut and its Set Key… button, under the panel.
 pub(crate) fn row(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let Some(name) = super::selected_action(app).map(|a| a.name.clone()) else { return };
-    let current = app.session.prefs().shortcuts.get(&shortcut_id(&name)).cloned().unwrap_or_default();
+    let current = current_key(app, &name);
     let t = Tokens::get(ui.ctx());
     let mut open = false;
     ui.horizontal(|ui| {
@@ -164,7 +187,7 @@ pub(crate) fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
         // The keys were for the capture, not for a focused button or the canvas.
         ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
     }
-    let current = app.session.prefs().shortcuts.get(&shortcut_id(&cap.name)).cloned().unwrap_or_default();
+    let current = current_key(app, &cap.name);
     let reserved = cap.key.as_deref().is_some_and(|k| !k.is_empty() && reserved_shortcut(k));
     let taken_from = cap.key.as_deref().filter(|k| !k.is_empty() && *k != current).and_then(|k| owner(app, &cap.name, k));
     let t = Tokens::get(ctx);
@@ -212,7 +235,9 @@ pub(crate) fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     match done {
         Some(true) if !reserved => {
             let key = cap.key.clone().unwrap_or(current);
-            match assign_shortcut(app, &cap.name, &key) {
+            let assigned =
+                action_row(app, &cap.name).ok_or_else(|| tl!("The action no longer exists.").to_string()).and_then(|row| assign_shortcut(app, row, &key));
+            match assigned {
                 Ok(_) => {
                     app.ui.status = if key.is_empty() {
                         tl!("Action shortcut removed").to_string()

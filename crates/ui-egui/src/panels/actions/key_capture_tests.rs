@@ -1,7 +1,6 @@
-
-
 use super::key_capture;
 use crate::PhotocraftApp;
+use photocraft_engine::actions_cmds::ActionsExt as _;
 
 fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
@@ -19,7 +18,7 @@ fn pass(app: &mut PhotocraftApp, ctx: &egui::Context, events: Vec<egui::Event>) 
 fn set_key_assigns_any_combination_and_removes_it() {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     let ctx = app.ctx().clone();
-    app.session.actions.list.push(photocraft_engine::actions_cmds::Action::new("Stroke it", Vec::new())).unwrap();
+    app.session.actions_mut().list.push(photocraft_engine::actions_cmds::Action::new("Stroke it", Vec::new())).unwrap();
     key_capture::begin(&mut app, &ctx, "Stroke it");
     assert!(key_capture::capturing(&mut app, &ctx));
     // Shift is pressed in one pass, Q in the next.
@@ -41,7 +40,7 @@ fn set_key_assigns_any_combination_and_removes_it() {
 fn set_key_escape_keeps_the_shortcut() {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     let ctx = app.ctx().clone();
-    app.session.actions.list.push(photocraft_engine::actions_cmds::Action::new("A", Vec::new())).unwrap();
+    app.session.actions_mut().list.push(photocraft_engine::actions_cmds::Action::new("A", Vec::new())).unwrap();
     key_capture::begin(&mut app, &ctx, "A");
     pass(&mut app, &ctx, vec![key(egui::Key::K, egui::Modifiers::CTRL)]);
     pass(&mut app, &ctx, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);

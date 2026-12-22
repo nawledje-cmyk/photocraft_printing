@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Action, ActionList, ActionState, PLAY_SHORTCUT_PREFIX, always, bad, not_playing, resolve};
+use super::{Action, ActionList, ActionState, ActionsExt as _, PLAY_SHORTCUT_PREFIX, always, bad, not_playing, resolve};
 use crate::commands::CommandSpec;
 use crate::{Result, Session};
 
@@ -83,7 +83,7 @@ fn folder_param(s: &Session, cmd: &str, p: &Value, key: &str, optional: bool) ->
             if f.is_empty() && optional {
                 return Ok(None);
             }
-            if all(&s.actions).contains(&f) { Ok(Some(f)) } else { Err(bad(cmd, format!("there is no folder \"{f}\""))) }
+            if all(s.actions()).contains(&f) { Ok(Some(f)) } else { Err(bad(cmd, format!("there is no folder \"{f}\""))) }
         }
         Some(_) => Err(bad(cmd, format!("\"{key}\" must be a folder path"))),
     }
@@ -105,7 +105,7 @@ pub fn unique_child(state: &ActionState, parent: Option<&str>, base: &str) -> St
 
 /// Edits the list's actions and its empty sets (folders) together, as one revision.
 fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Vec<Action>, &mut Vec<String>) -> Result<R>) -> Result<R> {
-    let mut file = s.actions.list.to_file();
+    let mut file = s.actions().list.to_file();
     let r = f(&mut file.actions, &mut file.sets)?;
     // Folders an action no longer names stay, as empty folders.
     let used: Vec<String> = file.actions.iter().filter_map(|a| a.set.clone()).collect();
@@ -116,7 +116,7 @@ fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Vec<Action>, &mut Vec<String>) -
         seen.push(set.clone());
         new
     });
-    s.actions.list.replace(ActionList::from_file(file));
+    s.actions_mut().list.replace(ActionList::from_file(file));
     Ok(r)
 }
 
@@ -142,7 +142,7 @@ fn new_folder(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("folders nest at most {MAX_DEPTH} deep")));
     }
     let path = join(parent.as_deref(), &name);
-    if all(&s.actions).contains(&path) {
+    if all(s.actions()).contains(&path) {
         return Err(bad(cmd, format!("a folder \"{name}\" already exists there")));
     }
     edit(s, |_, sets| {
@@ -162,11 +162,11 @@ fn rename_folder(s: &mut Session, p: &Value) -> Result<Value> {
     if new == old {
         return Ok(json!({"folder": new}));
     }
-    if all(&s.actions).contains(&new) {
+    if all(s.actions()).contains(&new) {
         return Err(bad(cmd, format!("a folder \"{name}\" already exists there")));
     }
     let moved = |path: &str| -> Option<String> { within(path, &old).then(|| format!("{new}{}", path.get(old.len()..).unwrap_or_default())) };
-    let empty: Vec<String> = all(&s.actions).iter().filter_map(|f| moved(f)).collect();
+    let empty: Vec<String> = all(s.actions()).iter().filter_map(|f| moved(f)).collect();
     edit(s, |actions, sets| {
         sets.retain(|f| !within(f, &old));
         sets.extend(empty);
@@ -210,7 +210,7 @@ fn delete_folder(s: &mut Session, p: &Value) -> Result<Value> {
 fn move_to_folder(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "actions.moveToFolder";
     not_playing(s, cmd)?;
-    let idx = resolve(s.actions.list.actions(), p, cmd)?;
+    let idx = resolve(s.actions().list.actions(), p, cmd)?;
     if p.get("folder").is_none() {
         return Err(bad(cmd, "needs \"folder\" (a folder path, or null for the top level)"));
     }
@@ -240,7 +240,7 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if p.get("folder").is_none() && action.set.is_some() {
         // Keep the folder the action names, when it exists.
-        let known = all(&s.actions);
+        let known = all(s.actions());
         action.set = action.set.filter(|f| known.contains(f));
     } else {
         action.set = folder_param(s, cmd, p, "folder", true)?;
@@ -249,9 +249,9 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
     action.disabled.retain(|i| *i < steps);
     action.dialogs.retain(|i| *i < steps);
     action.automation = false;
-    action.name = unique_action_name(&s.actions, &base);
+    action.name = unique_action_name(s.actions(), &base);
     let name = action.name.clone();
-    let index = s.actions.list.push(action).map_err(|e| super::list_error(cmd, e))?;
+    let index = s.actions_mut().list.push(action).map_err(|e| super::list_error(cmd, e))?;
     super::note_automation_edit(s, index);
     Ok(json!({"action": name, "index": index}))
 }
@@ -285,16 +285,16 @@ fn move_folder(s: &mut Session, p: &Value) -> Result<Value> {
         place(s, &new, before.as_deref());
         return Ok(json!({"folder": new, "was": old}));
     }
-    if all(&s.actions).contains(&new) {
+    if all(s.actions()).contains(&new) {
         return Err(bad(cmd, format!("a folder \"{}\" is already there", leaf(&old))));
     }
-    let deepest = all(&s.actions).iter().filter(|f| within(f, &old)).map(|f| depth(f) - depth(&old)).max().unwrap_or(0);
+    let deepest = all(s.actions()).iter().filter(|f| within(f, &old)).map(|f| depth(f) - depth(&old)).max().unwrap_or(0);
     if depth(&new) + deepest >= MAX_DEPTH {
         return Err(bad(cmd, format!("folders nest at most {MAX_DEPTH} deep")));
     }
     let moved = |path: &str| -> Option<String> { within(path, &old).then(|| format!("{new}{}", path.get(old.len()..).unwrap_or_default())) };
     // Folders an action names exist through it: keep every moved folder, so empty ones survive.
-    let kept: Vec<String> = all(&s.actions).iter().filter_map(|f| moved(f)).collect();
+    let kept: Vec<String> = all(s.actions()).iter().filter_map(|f| moved(f)).collect();
     edit(s, |actions, sets| {
         sets.retain(|f| !within(f, &old));
         sets.extend(kept);
@@ -314,7 +314,7 @@ fn move_folder(s: &mut Session, p: &Value) -> Result<Value> {
 /// their actions, so the actions are reordered (stably) to follow the new folder order; empty
 /// folders keep theirs after the others.
 fn place(s: &mut Session, folder: &str, before: Option<&str>) {
-    let mut order = all(&s.actions);
+    let mut order = all(s.actions());
     let (moving, mut rest): (Vec<String>, Vec<String>) = order.drain(..).partition(|f| within(f, folder));
     let at = before.and_then(|b| rest.iter().position(|f| f == b)).unwrap_or(rest.len());
     rest.splice(at..at, moving);

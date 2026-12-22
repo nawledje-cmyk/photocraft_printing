@@ -1,7 +1,7 @@
 // The reduction before Free Transform's warp when it shrinks (photocraft-algo `resize_surface`'s
 // Bicubic pass on one axis): each output sample filters the straight-alpha RGBA8 input,
 // premultiplied, with the Bicubic kernel (A = -0.75) widened by 1 / f; weights are normalized over
-// every tap, and taps past the input read transparency. The result is stored straight, in 8 bits,
+// every tap, and taps past the input read transparency, or its edge pixel on a side that repeats. The result is stored straight, in 8 bits,
 // as the CPU stores it between passes.
 
 struct Params {
@@ -10,7 +10,7 @@ struct Params {
     // Input origin and output origin along the axis (document pixels), f (output per input), axis
     // (0 = x, 1 = y).
     axis: vec4<f32>,
-    // Output rows in this band, and its first row.
+    // Output rows in this band, and its first row; 1 where the input's first and last pixel repeat.
     band: vec4<u32>,
 }
 
@@ -53,10 +53,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var i = i0; i <= i1; i++) {
         let w = cubic((f32(i) - c) * f);
         total += w;
-        if w == 0.0 || i < 0 || i >= n {
+        if w == 0.0 || (i < 0 && p.band.z == 0u) || (i >= n && p.band.w == 0u) {
             continue;
         }
-        let at = select(u32(i) * p.size.x + ox, oy * p.size.x + u32(i), horizontal);
+        let k = u32(clamp(i, 0, n - 1));
+        let at = select(k * p.size.x + ox, oy * p.size.x + k, horizontal);
         let t = unpack4x8unorm(src[at]);
         acc += vec4<f32>(t.rgb * t.a, t.a) * w;
     }

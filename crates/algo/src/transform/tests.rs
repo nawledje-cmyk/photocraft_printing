@@ -369,7 +369,27 @@ fn homography_is_identity() {
 
 #[test]
 fn floor_i32_matches_floor_then_cast() {
-    for v in [0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 2.999_999, -2.000_001, 1e9, -1e9, 3e9, -3e9, f64::MAX, f64::MIN, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e-300, -1e-300] {
+    for v in [
+        0.0,
+        -0.0,
+        0.5,
+        -0.5,
+        1.0,
+        -1.0,
+        2.999_999,
+        -2.000_001,
+        1e9,
+        -1e9,
+        3e9,
+        -3e9,
+        f64::MAX,
+        f64::MIN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        1e-300,
+        -1e-300,
+    ] {
         assert_eq!(super::floor_i32(v), v.floor() as i32, "{v}");
     }
 }

@@ -57,4 +57,3 @@ fn a_photo_sized_warp_through_the_gpu() {
         eprintln!("GPU warp {name} on {}: GPU {gpu_ms:?}, CPU {cpu_ms:?}", info.name);
     }
 }
-

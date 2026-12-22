@@ -10,6 +10,7 @@ copied here with the smallest changes that build against it. Everything else is 
 - `typst-svg` 0.15.1 (Apache-2.0, the Typst authors): `src/image.rs` fills the extra
   `InterpreterSettings` fields with their defaults.
 - `typst-pdf` 0.15.1 (Apache-2.0, the Typst authors): `src/convert.rs` fills the extra
-  `SerializeSettings` fields with their defaults and reports krilla's extra errors generically.
+  `SerializeSettings` fields with their defaults and reports krilla's extra errors generically;
+  `src/tags` handles the extra `TagKind::Custom`, which typst never makes.
 
 Licence files are in each crate's folder.

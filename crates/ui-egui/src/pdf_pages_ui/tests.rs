@@ -30,7 +30,9 @@ fn pdf(w: u32, h: u32, pages: usize) -> Vec<u8> {
 
 fn app() -> Box<PhotocraftApp> {
     let services = crate::Services {
-        import: Some(Box::new(|name, bytes, opts| photocraft_io::import_with_options(name, bytes, opts).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string()))),
+        import: Some(Box::new(|name, bytes, opts| {
+            photocraft_io::import_with_options(name, bytes, opts).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string())
+        })),
         ..Default::default()
     };
     PhotocraftApp::new(photocraft_engine::Session::new(), services)
@@ -98,7 +100,10 @@ fn cancel_opens_nothing_and_the_next_pdf_waits_its_turn() {
     frame(&mut app, &ctx);
     assert_eq!(app.pdf_pages.picker.as_ref().unwrap().name, "A.pdf");
     // Esc closes it; B's window comes next.
-    ctx.begin_pass(egui::RawInput { events: vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }], ..Default::default() });
+    ctx.begin_pass(egui::RawInput {
+        events: vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+        ..Default::default()
+    });
     show(&mut app, &ctx);
     let mut out = ctx.end_pass();
     out.textures_delta.clear();
@@ -164,7 +169,6 @@ fn agents_open_the_first_page_without_a_window() {
     assert_eq!(names(&app), ["Many.pdf"]);
 }
 
-
 /// A password-protected PDF asks for its password; a wrong one says so; the right one shows the
 /// pages, and the picked ones open.
 #[test]
@@ -190,7 +194,6 @@ fn a_locked_pdf_asks_for_its_password_then_shows_its_pages() {
     until(&mut app, &ctx, |a| a.pdf_pages.picker.is_none());
     assert_eq!(names(&app), ["Locked - Page 1", "Locked - Page 2", "Locked - Page 3"]);
 }
-
 
 /// A locked PDF of one page opens as soon as its password is in (no page grid); a locked one of
 /// two shows its grid.

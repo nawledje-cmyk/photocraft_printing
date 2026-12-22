@@ -13,7 +13,7 @@ struct Params {
     size: vec4<u32>,
     // Scale (dst per src, at most 1), 1 for bicubic, the pixel's extent in source px (u, v).
     misc: vec4<f32>,
-    // Rows in this band.
+    // Rows in this band; 1 for hard edges (every pixel covered whole).
     band: vec4<u32>,
     // The outline in reduced source pixels: offset (x, y) and size (w, h); see `WarpRequest::edge`.
     edge: vec4<f32>,
@@ -61,7 +61,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let k = select(1.0, p.misc.x, p.misc.y > 0.5);
     let ur = (u + 0.5) * k - 0.5 + p.edge.x;
     let vr = (v + 0.5) * k - 0.5 + p.edge.y;
-    if ur < -1.0 || vr < -1.0 || ur > p.edge.z || vr > p.edge.w {
+    let hard = p.band.y > 0u;
+    if !hard && (ur < -1.0 || vr < -1.0 || ur > p.edge.z || vr > p.edge.w) {
         dst[out] = 0u;
         return;
     }
@@ -93,7 +94,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let vc = vr + 0.5;
     let cu = clamp(min(uc, p.edge.z - uc) / (p.misc.z * k) + 0.5, 0.0, 1.0);
     let cv = clamp(min(vc, p.edge.w - vc) / (p.misc.w * k) + 0.5, 0.0, 1.0);
-    acc *= cu * cv;
+    acc *= select(cu * cv, 1.0, hard);
     let al = clamp(acc.a, 0.0, 1.0);
     if al <= 0.0 {
         dst[out] = 0u;

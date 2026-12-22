@@ -73,7 +73,9 @@ fn parse(bytes: &[u8], password: &str) -> Result<hayro::hayro_syntax::Pdf, PdfEr
     use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
     Pdf::new_with_password(bytes.to_vec(), password).map_err(|e| match e {
         LoadPdfError::Decryption(DecryptionError::PasswordProtected) => PdfError::Password,
-        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => PdfError::Other(IoError::Unsupported("PDF: the file is encrypted in a way PhotoCraft can't read".into())),
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+            PdfError::Other(IoError::Unsupported("PDF: the file is encrypted in a way PhotoCraft can't read".into()))
+        }
         LoadPdfError::Decryption(_) => PdfError::Other(IoError::Read("PDF: the file's encryption is damaged".into())),
         LoadPdfError::Invalid => PdfError::Other(IoError::Read("PDF: the file is damaged or not a PDF".into())),
     })
