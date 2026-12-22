@@ -1300,7 +1300,8 @@ fn bridge_of_finds_the_row_a_fresh_scan_finds() {
 fn an_action_plays_from_any_key_set_for_it() {
     let mut h = harness();
     add_action(&mut h, "letter", &[("layer.new.layer", json!({"name": "from the key"}))]);
-    crate::actions::assign_shortcut(h.state_mut(), "letter", "Cmd+Alt+K").unwrap();
+    let row = h.state().session.actions().list.actions().iter().position(|a| a.name == "letter").unwrap();
+    crate::actions::assign_shortcut(h.state_mut(), row, "Cmd+Alt+K").unwrap();
     h.run_steps(2);
     press(&mut h, "Cmd+Alt+K");
     assert_eq!(active_name(&h), "from the key");

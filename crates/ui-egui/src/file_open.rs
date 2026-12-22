@@ -1065,6 +1065,11 @@ impl PhotocraftApp {
         if !crate::pdf_pages_ui::takes_name(&name) {
             return Some(next);
         }
+        // Pages chosen in Preferences › File Handling are placed as chosen, without asking again.
+        let handling = &self.session.prefs().file_handling;
+        if is_pdf_name(&name) && (handling.pdf_first_page, handling.pdf_last_page) != (0, 0) {
+            return Some(next);
+        }
         // From its path, on a worker; it comes back to the queue when it needs no window.
         if let DropPlace::File(f) = &next
             && let Some(Ok(path)) = f.path.as_deref().filter(|p| p.is_absolute()).map(|p| path_text(p, false))

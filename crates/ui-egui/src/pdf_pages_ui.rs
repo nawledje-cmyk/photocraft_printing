@@ -89,6 +89,12 @@ pub(crate) struct PdfPages {
     probing: Vec<Receiver<Probed>>,
 }
 
+/// Whether a file waits for the window.
+#[cfg(test)]
+pub(crate) fn waiting(app: &PhotocraftApp) -> bool {
+    app.pdf_pages.picker.is_some() || !app.pdf_pages.queue.is_empty()
+}
+
 /// Where a file looked into in the background goes when it needs no window.
 pub(crate) enum Then {
     /// Opens as a document from its path.

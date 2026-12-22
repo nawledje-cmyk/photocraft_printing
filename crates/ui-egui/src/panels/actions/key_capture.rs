@@ -112,7 +112,7 @@ fn action_row(app: &PhotocraftApp, name: &str) -> Option<usize> {
 }
 
 /// The id the action's shortcut is stored under.
-fn own_id(app: &PhotocraftApp, name: &str) -> Option<String> {
+pub(super) fn own_id(app: &PhotocraftApp, name: &str) -> Option<String> {
     shortcut_id(app.session.actions().list.actions(), action_row(app, name)?)
 }
 

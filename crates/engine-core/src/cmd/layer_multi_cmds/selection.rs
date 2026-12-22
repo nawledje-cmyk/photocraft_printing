@@ -271,9 +271,11 @@ fn select_set(s: &mut Session, list: &Value) -> Result<Value> {
 pub fn select(s: &mut Session, p: &Value) -> Result<Value> {
     // A played action's "select layer `Layer 1`" step, on a document with no layer of that name:
     // the action goes on with the layer selected now instead of stopping (an action recorded
-    // after clicking a layer then works on any document's selected layer).
+    // after clicking a layer then works on any document's selected layer). Only for a name the app
+    // gave: a missing layer the user named still stops the playback and asks (#10769).
     if s.recording.playing > 0
         && let Some(name) = p.get("name").and_then(Value::as_str)
+        && automatic_name(name)
         && p.get("layer").is_none()
         && let Some(st) = s.active()
         && st.active_layer.is_some()
@@ -398,4 +400,13 @@ pub(super) fn select_linked(s: &mut Session) -> Result<Value> {
     let n = ids.len();
     set_selection(s, ids, active, active)?;
     Ok(json!({"selected": n}))
+}
+
+/// Whether `name` is one the app gives a new layer or a copy of it ("Layer 1", "Layer 2 copy",
+/// "Layer 2 copy 3"): it says nothing about which layer of another document is meant.
+fn automatic_name(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some(rest) = name.strip_prefix("Layer ") else { return false };
+    let (base, copy) = rest.split_once(" copy").map_or((rest, ""), |(base, copy)| (base, copy));
+    number(base) && (copy.is_empty() || copy.strip_prefix(' ').is_some_and(number))
 }

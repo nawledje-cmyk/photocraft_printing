@@ -1,7 +1,8 @@
 name: Portable Windows build
 
 # Builds the 64-bit Windows desktop app as a portable download (no installer) and publishes it
-# as the `portable-latest` release of this repository, replacing the previous one.
+# as the `portable-latest` release of this repository; the one it replaces becomes
+# `portable-previous`.
 on:
   push:
     branches: [custom-action-shortcuts]
@@ -137,6 +138,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
         run: |
+          # The build being replaced stays downloadable as portable-previous, to go back to.
+          if gh release download portable-latest -p '*.zip' -D previous; then
+            old=$(gh release view portable-latest --json targetCommitish -q .targetCommitish)
+            gh release delete portable-previous --yes --cleanup-tag || true
+            gh release create portable-previous previous/*.zip --target "$old" --prerelease \
+              --title "PhotoCraft portable (Windows 64-bit), previous build" --notes "The build before portable-latest."
+          fi
           gh release delete portable-latest --yes --cleanup-tag || true
           gh release create portable-latest PhotoCraft-Portable-win64.zip PhotoCraft-Portable-win64.exe \
             --target "$SHA" --prerelease --title "PhotoCraft portable (Windows 64-bit)" \

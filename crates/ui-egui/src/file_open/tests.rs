@@ -2272,6 +2272,8 @@ fn smart_contents_aspects(app: &PhotocraftApp) -> Vec<f64> {
 #[test]
 fn a_multi_page_pdf_dropped_on_the_canvas_is_placed_page_by_page() {
     let (mut app, _) = app_with(Vec::new());
+    // Without the page picker, which only a person's drop shows.
+    app.automation_input = true;
     app.run("file.new", json!({"width": 2000, "height": 2000, "depth": 8})).unwrap();
     let ctx = app.ctx().clone();
     let doc = app.session.active().unwrap().doc.id;
@@ -2372,6 +2374,8 @@ fn a_multi_page_pdf_picked_in_place_embedded_is_one_layer() {
 #[test]
 fn a_multi_page_pdf_whose_header_is_not_first_is_placed_page_by_page() {
     let (mut app, _) = app_with(Vec::new());
+    // Without the page picker, which only a person's drop shows.
+    app.automation_input = true;
     app.run("file.new", json!({"width": 2000, "height": 2000, "depth": 8})).unwrap();
     let ctx = app.ctx().clone();
     let doc = app.session.active().unwrap().doc.id;
@@ -2407,4 +2411,35 @@ fn a_reversed_page_range_dropped_on_the_canvas_places_its_first_page() {
     assert_eq!(layer_count(&app), layers + 1, "one page in range, one layer");
     let contents = smart_contents_aspects(&app);
     assert!(contents.len() == 1 && (contents[0] - 1.0).abs() < 0.1, "the layer holds square page 2 alone: {contents:?}");
+}
+
+/// A desktop drop carries the frame under the pointer, "none" included: outside a frame it still
+/// goes to the page picker, and an ordinary picture is reduced in one quick pass.
+#[test]
+fn a_desktop_drop_outside_a_frame_is_an_ordinary_canvas_drop() {
+    let (mut app, _) = app_with(Vec::new());
+    app.run("file.new", json!({"width": 40, "height": 40, "depth": 8})).unwrap();
+    let ctx = app.ctx().clone();
+    let doc = app.session.active().unwrap().doc.id;
+    let layers = layer_count(&app);
+    let dropped = |name: &str, bytes: Vec<u8>| {
+        let mut file = OsFile::default();
+        file.name = name.into();
+        file.bytes = Some(bytes.into());
+        crate::file_open::DropPlace::At { source: Box::new(crate::file_open::DropPlace::File(file)), frame: None }
+    };
+    app.drop_places.push_back((doc, dropped("pres.pdf", painted_pdf(&[(100, 60), (80, 80)]))));
+    app.place_next_dropped(&ctx);
+    assert_eq!(layer_count(&app), layers, "nothing is placed before pages are picked");
+    assert!(crate::pdf_pages_ui::waiting(&app), "the pages are asked for");
+    // An opaque picture larger than the page: the quick pass keeps it opaque to its edges.
+    let image = photocraft_codecs::Image::from_u8(97, 97, photocraft_codecs::ChannelLayout::Rgb, vec![120; 97 * 97 * 3]).unwrap();
+    let png = photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    app.drop_places.push_back((doc, dropped("photo.png", png)));
+    app.place_next_dropped(&ctx);
+    assert_eq!(layer_count(&app), layers + 1, "{}", app.ui.status);
+    let st = app.session.active().unwrap();
+    let placed = st.doc.layer(st.active_layer.unwrap()).unwrap().surface().unwrap();
+    let b = placed.content_bounds();
+    assert!(placed.pixel(b.x0, b.y0)[3] >= 1.0 && placed.pixel(b.x1 - 1, b.y1 - 1)[3] >= 1.0, "opaque corners");
 }
