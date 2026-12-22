@@ -1980,10 +1980,10 @@ fn print_one_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // the caller does not wait; an IPP listing does not use that lock and always runs.
     // The system's printers come from the kept list (refreshed in the background): listing them here
     // took about half a second on the UI thread for every print an action or shortcut made.
-    let listed = if lists_in_background(s) {
-        last(&LAST_PRINTERS, None).map(|l| Ok(printers_answer(l)))
-    } else if lists_over_ipp(s, &q) {
+    let listed = if lists_over_ipp(s, &q) {
         Some(system_printers(s, &q))
+    } else if lists_in_background(s) {
+        last(&LAST_PRINTERS, None).map(|l| Ok(printers_answer(l)))
     } else {
         try_with_spooler(|| system_printers(s, &q))
     };

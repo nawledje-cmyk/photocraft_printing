@@ -161,10 +161,15 @@ mod tests {
         lock(&LOCK)
     }
 
-    fn picture(name: &str, color: &str) -> String {
+    fn picture(name: &str, color: [f32; 3]) -> String {
         let mut s = crate::session();
         s.execute("file.new", json!({"width": 60, "height": 40})).unwrap();
-        s.execute("edit.fill", json!({"color": color})).unwrap();
+        s.edit("colour", |doc, _| {
+            let all = doc.bounds();
+            doc.layers[0].surface_mut().unwrap().fill_rect(all, &[color[0], color[1], color[2], 1.0]);
+            Ok(())
+        })
+        .unwrap();
         let bytes = photocraft_io::export(&s.active().unwrap().doc, "p.png", &Default::default()).unwrap().bytes;
         let path = std::env::temp_dir().join(format!("prefetch-{}-{name}", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
@@ -186,7 +191,7 @@ mod tests {
     #[test]
     fn a_warmed_file_places_the_same_pixels_and_is_used_up() {
         let _alone = alone();
-        let path = picture("same.png", "#336699");
+        let path = picture("same.png", [0.2, 0.4, 0.6]);
         let mut s = page();
         let cold = placed_pixel(&mut s, &path);
         warm(std::slice::from_ref(&path), s.prefs());
@@ -199,10 +204,10 @@ mod tests {
     #[test]
     fn a_file_changed_after_the_hover_is_read_again() {
         let _alone = alone();
-        let path = picture("changed.png", "#ff0000");
+        let path = picture("changed.png", [1.0, 0.0, 0.0]);
         let mut s = page();
         warm(std::slice::from_ref(&path), s.prefs());
-        let blue = picture("blue.png", "#0000ff");
+        let blue = picture("blue.png", [0.0, 0.0, 1.0]);
         let mut bytes = std::fs::read(&blue).unwrap();
         // Another size, so the change shows whatever the clock's resolution.
         bytes.extend([0; 7]);
@@ -217,7 +222,7 @@ mod tests {
     #[test]
     fn leaving_the_window_frees_the_decodes_and_other_files_are_never_warmed() {
         let _alone = alone();
-        let path = picture("left.png", "#00ff00");
+        let path = picture("left.png", [0.0, 1.0, 0.0]);
         let s = page();
         warm(&[path.clone(), "/nowhere/missing.png".into(), std::env::temp_dir().to_string_lossy().into_owned()], s.prefs());
         assert_eq!(lock(&ENTRIES).len(), 1);

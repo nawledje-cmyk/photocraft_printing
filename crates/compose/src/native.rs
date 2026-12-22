@@ -74,7 +74,28 @@ impl InkOp<'_> {
                 }
             }
             InkOp::Rules(adj) => out.iter_mut().for_each(|ink| adjust::stored_channels(adj, ColorMode::Cmyk, Some(depth), ink)),
-            InkOp::Cmy(adj) => adjust::apply_cmy(adj, &mut out),
+            InkOp::Cmy(adj) => {
+                // Pages are mostly flat paper and ink: each run of one colour is worked out once.
+                let same = |a: &[f32; INKS], b: &[f32; INKS]| a.map(f32::to_bits) == b.map(f32::to_bits);
+                let mut runs = out.clone();
+                runs.dedup_by(|a, b| same(a, b));
+                if runs.len() * 2 > out.len() {
+                    adjust::apply_cmy(adj, &mut out);
+                } else {
+                    let before = runs.clone();
+                    adjust::apply_cmy(adj, &mut runs);
+                    let mut at = 0;
+                    for ink in &mut out {
+                        // `before` holds the runs in order, so the next run starts where this one ends.
+                        if before.get(at).is_some_and(|b| !same(b, ink)) {
+                            at += 1;
+                        }
+                        if let Some(v) = runs.get(at) {
+                            *ink = *v;
+                        }
+                    }
+                }
+            }
         }
         out
     }
@@ -246,6 +267,31 @@ impl<'a> InkStack<'a> {
     }
 }
 
+/// Colours of inks already converted for display, by their exact values: a page repeats few of
+/// them (its levels are 8-bit), and the profile's conversion is most of an ink composite's cost.
+struct Converted {
+    slots: Vec<([u32; INKS], [f32; 3])>,
+}
+
+impl Converted {
+    const SLOTS: usize = 1 << 12;
+
+    fn new() -> Self {
+        // No ink value has these bits (a NaN), so an unused slot never answers.
+        Self { slots: vec![([u32::MAX; INKS], [0.0; 3]); Self::SLOTS] }
+    }
+
+    fn rgb(&mut self, inks: [f32; INKS]) -> [f32; 3] {
+        let key = inks.map(f32::to_bits);
+        let hash = key.iter().fold(0u32, |h, k| (h.rotate_left(5) ^ k).wrapping_mul(0x9E37_79B1));
+        let Some(slot) = self.slots.get_mut((hash >> 20) as usize) else { return photocraft_color::convert::cmyk_to_rgb(inks) };
+        if slot.0 != key {
+            *slot = (key, photocraft_color::convert::cmyk_to_rgb(inks));
+        }
+        slot.1
+    }
+}
+
 /// The composite of `doc` over `rect` in `fmt`, worked out in ink values, or `None` when the
 /// document isn't CMYK or a visible layer needs the full compositor (see the module docs).
 /// `paper` flattens onto white paper (no ink) and makes the result opaque.
@@ -310,9 +356,10 @@ pub(crate) fn render_cmyk_with<A: crate::BufferAlloc>(doc: &Document, rect: Rect
         let (mut acc, mut src, mut mv) = (Vec::new(), Vec::new(), Vec::new());
         stack.composite(r, &mut acc, &mut src, &mut mv);
         photocraft_color::convert::with_cmyk_space(cmyk.as_ref(), || {
+            let mut converted = Converted::new();
             for (o, p) in px.iter_mut().zip(&acc) {
                 if p[INKS] > 0.0 {
-                    let [r, g, b] = photocraft_color::convert::cmyk_to_rgb([p[0], p[1], p[2], p[3]]);
+                    let [r, g, b] = converted.rgb([p[0], p[1], p[2], p[3]]);
                     *o = [r, g, b, p[INKS]];
                 }
             }

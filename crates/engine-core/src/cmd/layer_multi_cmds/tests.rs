@@ -2346,21 +2346,47 @@ fn layer_via_copy_of_one_linked_layer_keeps_the_copy_in_its_link_group() {
     assert_eq!((link_group(&s, a), link_group(&s, b)), (group, group), "the originals keep their links");
 }
 
+/// A soft-edged picture (alpha rising over 8 px from each edge to `alpha`) as a new top layer.
+fn add_picture(s: &mut Session, r: Rect, color: [f32; 3], alpha: f32) -> LayerId {
+    s.edit("picture", |doc, active| {
+        let mut layer = photocraft_doc::Layer::raster("Picture", doc.pixel_format());
+        let surf = layer.surface_mut().unwrap();
+        let edge = |v: i32, a: i32, b: i32| ((v - a).min(b - 1 - v) as f32 / 8.0).min(1.0);
+        let px: Vec<f32> = (r.y0..r.y1)
+            .flat_map(|y| (r.x0..r.x1).flat_map(move |x| [color[0], color[1], color[2], alpha * edge(x, r.x0, r.x1).min(edge(y, r.y0, r.y1))]))
+            .collect();
+        surf.write_region(r, &px);
+        *active = Some(layer.id);
+        let id = layer.id;
+        doc.layers.push(layer);
+        Ok(id)
+    })
+    .unwrap()
+}
+
+/// The largest difference that shows: colours weighted by their coverage (a clear pixel's stored
+/// colour is nobody's business), and the coverage itself.
+fn worst_difference(a: &photocraft_raster::Surface, b: &photocraft_raster::Surface, area: Rect) -> f32 {
+    let (a, b) = (a.read_region(area), b.read_region(area));
+    let shown = |p: &[f32; 4]| [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]];
+    let pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    pairs.flat_map(|(x, y)| shown(x).into_iter().zip(shown(y))).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+}
+
 /// Merge Layers of plain pixel layers takes the tile-wise path: the same pixels (within a level)
 /// as the compositor gives for the same layers, partly transparent ones included.
 #[test]
 fn merging_plain_layers_matches_the_compositor() {
     let mut s = crate::session();
     s.execute("file.new", json!({"width": 300, "height": 280, "background": "white"})).unwrap();
-    let mut ids = vec![];
-    for (i, color) in ["#ff0000", "#0000ff", "#00ff00"].iter().enumerate() {
-        s.execute("layer.new.layer", json!({})).unwrap();
-        s.execute("select.rect", json!({"x": 20 + i * 60, "y": 30 + i * 40, "width": 150, "height": 120})).unwrap();
-        s.execute("select.modify.feather", json!({"radius": 6})).unwrap();
-        s.execute("edit.fill", json!({"color": color, "opacity": 70})).unwrap();
-        s.execute("select.deselect", json!({})).unwrap();
-        ids.push(s.active().unwrap().active_layer.unwrap());
-    }
+    let ids: Vec<LayerId> = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]
+        .into_iter()
+        .enumerate()
+        .map(|(i, color)| {
+            let (x, y) = (20 + i as i32 * 60, 30 + i as i32 * 40);
+            add_picture(&mut s, Rect::new(x, y, x + 150, y + 120), color, 0.7)
+        })
+        .collect();
     let doc = s.active().unwrap().doc.clone();
     let fmt = photocraft_color::PixelFormat::new(doc.mode, doc.depth, true);
     let mut solo = (*doc).clone();
@@ -2368,15 +2394,31 @@ fn merging_plain_layers_matches_the_compositor() {
     let fast = crate::pixels::composite_layers_uncropped(&solo, fmt).unwrap();
     // The compositor's answer: one layer made not plain (99.999 % opacity changes nothing visible).
     let mut slow_doc = solo.clone();
-    slow_doc.layers[0].blend_if = Default::default();
-    slow_doc.layers[0].name = "x".into();
     slow_doc.layers[0].fill_opacity = 0.999_999;
     let slow = crate::pixels::composite_layers_uncropped(&slow_doc, fmt).unwrap();
-    let b = fast.content_bounds().union(&slow.content_bounds());
-    let (a, c) = (fast.read_region(b), slow.read_region(b));
-    let worst = a.iter().zip(&c).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+    let worst = worst_difference(&fast, &slow, fast.content_bounds().union(&slow.content_bounds()));
     assert!(worst <= 1.5 / 255.0, "differs by {} levels", worst * 255.0);
     assert!(fast.pixel(100, 100)[3] > 0.5);
+}
+
+/// Merge Visible of plain pictures, a placed smart object among them, gives what the compositor
+/// gives, on an opaque Background and past the canvas edge.
+#[test]
+fn merging_visible_pictures_matches_the_compositor() {
+    let mut s = crate::session();
+    s.execute("file.new", json!({"width": 300, "height": 280, "background": "white"})).unwrap();
+    add_picture(&mut s, Rect::new(20, 30, 170, 150), [0.1, 0.4, 0.8], 0.6);
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    add_picture(&mut s, Rect::new(140, 90, 340, 310), [0.8, 0.4, 0.1], 0.5);
+    let doc = s.active().unwrap().doc.clone();
+    let want = photocraft_compose::composite_to_surface(&doc, doc.bounds(), doc.pixel_format(), Some([1.0; 3]));
+    s.execute("layer.mergeVisible", json!({})).unwrap();
+    let merged = s.active().unwrap().doc.clone();
+    assert_eq!(merged.layers.len(), 1);
+    let got = merged.layers[0].surface().unwrap();
+    assert_eq!(got.content_bounds(), doc.bounds());
+    let worst = worst_difference(got, &want, doc.bounds());
+    assert!(worst <= 1.5 / 255.0, "differs by {} levels", worst * 255.0);
 }
 
 /// A played action that selects a layer by a name the document doesn't have keeps the selected

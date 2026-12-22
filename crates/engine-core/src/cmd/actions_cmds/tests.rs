@@ -608,13 +608,11 @@ fn played_layer_names(s: &Session) -> Vec<String> {
     s.active().unwrap().doc.walk().into_iter().filter(|(_, _, layer)| layer.name != "Background").map(|(_, _, layer)| layer.name.clone()).collect()
 }
 
-/// "Playing on another document" (#10769): a step that names a layer the playing document does
-/// not have stops the playback there and names the layer in its error; it must not act on another
-/// layer, and the steps after it must not run. The panel's Continue / Stop ask builds on this stop.
-/// A name the playing document does not have covers both cases: one it never had, and one deleted
-/// from the document the recording was made on.
+/// This fork's rule, which differs from upstream's (#10769, where the playback stops): a played
+/// `layer.select` of a name the document does not have keeps the selected layer and goes on, so
+/// an action recorded on "Layer 1" plays on any document. No other layer is selected instead.
 #[test]
-fn a_step_naming_a_missing_layer_stops_instead_of_acting_on_the_wrong_layer() {
+fn a_select_naming_a_missing_layer_keeps_the_selected_one_and_goes_on() {
     let mut s = crate::session();
     other_names_document(&mut s);
     s.actions_mut()
@@ -622,10 +620,8 @@ fn a_step_naming_a_missing_layer_stops_instead_of_acting_on_the_wrong_layer() {
         .push(Action::new("On B", vec![ActionStep::new("layer.select", json!({"name": "B"})), ActionStep::new("layer.new.layer", json!({"name": "Made"}))]))
         .unwrap();
     let played = s.execute("actions.play", json!({"action": "On B"})).unwrap();
-    assert_eq!(played["failed"]["step"], 0, "{played}");
-    assert_eq!(played["failed"]["id"], "layer.select", "{played}");
-    assert!(played["failed"]["error"].as_str().is_some_and(|error| error.contains('B')), "{played}");
-    assert_eq!(played_layer_names(&s), ["X", "Y", "Z"], "the playback stopped at the step naming B, on no wrong layer, and ran no later step");
+    assert!(played.get("failed").is_none(), "{played}");
+    assert_eq!(played_layer_names(&s), ["X", "Y", "Z", "Made"], "Z stayed selected, so the later step landed above it");
 }
 
 /// The eye-icon step keeps its layer by `_actionLayer`; on a document without that name it stops

@@ -13,6 +13,14 @@ use photocraft_raster::{Surface, to_rgba};
 /// limit: a composite that large can't be held, or would render as nothing.
 pub fn composite_layers(solo: &Document, format: photocraft_color::PixelFormat, background: Option<[f32; 3]>) -> crate::Result<Surface> {
     let canvas = solo.bounds();
+    // Merge Visible of plain pictures on a page took ~0.3 s through the compositor's floats. Over
+    // a background colour only when the stack covers the whole canvas, which then shows none of it.
+    if let Some(merged) = plain_stack(solo, format) {
+        let merged = if canvas.contains_rect(&merged.content_bounds()) { merged } else { photocraft_algo::resample::crop_surface(&merged, canvas) };
+        if background.is_none() || opaque_over(&merged, canvas) {
+            return Ok(merged);
+        }
+    }
     let area = solo
         .layers
         .iter()
@@ -660,6 +668,12 @@ pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result
     Ok(merged)
 }
 
+/// Whether every pixel of 8-bit RGBA `s` in `area` is opaque.
+fn opaque_over(s: &Surface, area: Rect) -> bool {
+    s.content_bounds() == area
+        && area.tiles().all(|t| s.to_interleaved(t.rect().intersect(&area)).as_chunks::<4>().0.iter().fold(u8::MAX, |a, p| a & p[3]) == u8::MAX)
+}
+
 /// `solo`'s visible layers merged tile by tile, when each is a plain pixel layer in `format`
 /// (Normal, fully opaque, no mask, style, clipping or Blend If): Normal "over" of straight-alpha
 /// pixels, which is what the compositor computes for them, without compositing the area in
@@ -670,8 +684,10 @@ fn plain_stack(solo: &Document, format: photocraft_color::PixelFormat) -> Option
         return None;
     }
     let plain = |l: &&Layer| -> bool {
-        let LayerContent::Raster(surf) = &l.content else { return false };
-        l.opacity >= 1.0
+        // A smart object draws its rendered pixels, as the compositor draws them.
+        let (LayerContent::Raster(surf) | LayerContent::Smart(photocraft_doc::SmartObject { cache: Some(surf), .. })) = &l.content else { return false };
+        l.frame.is_none()
+            && l.opacity >= 1.0
             && l.fill_opacity >= 1.0
             && l.blend == BlendMode::Normal
             && !l.clipped
