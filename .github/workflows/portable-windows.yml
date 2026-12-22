@@ -140,10 +140,11 @@ jobs:
         run: |
           # The build being replaced stays downloadable as portable-previous, to go back to.
           if gh release download portable-latest -p '*.zip' -D previous; then
+            # Tagged at this commit: the workflow's token may not tag one with other workflow files.
             old=$(gh release view portable-latest --json targetCommitish -q .targetCommitish)
             gh release delete portable-previous --yes --cleanup-tag || true
-            gh release create portable-previous previous/*.zip --target "$old" --prerelease \
-              --title "PhotoCraft portable (Windows 64-bit), previous build" --notes "The build before portable-latest."
+            gh release create portable-previous previous/*.zip --target "$SHA" --prerelease \
+              --title "PhotoCraft portable (Windows 64-bit), previous build" --notes "The build before portable-latest, made from $old."
           fi
           gh release delete portable-latest --yes --cleanup-tag || true
           gh release create portable-latest PhotoCraft-Portable-win64.zip PhotoCraft-Portable-win64.exe \

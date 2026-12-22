@@ -175,8 +175,11 @@ fn clipboard_file_commands_still_work_without_an_open_document() {
     let doc = &from_clipboard.session.active().unwrap().doc;
     assert_eq!((doc.size.width, doc.size.height), (5, 3));
 
+    // This fork's File › New offers PhotoCraft's own clipboard only: reading the system's decoded
+    // the whole image on the UI thread. So the image is taken in first, as a paste does.
     let mut from_preset = PhotocraftApp::new(photocraft_engine::Session::new(), services(Arc::new(AtomicUsize::new(0)), true, false));
     let ctx = from_preset.ctx().clone();
+    from_preset.import_os_clipboard().unwrap();
     let dialog = crate::new_doc_ui::open(&mut from_preset);
     let new = from_preset.framework.dialogs.get_by_id::<HostedNewDocument>(dialog).unwrap();
     assert_eq!((new.options().size.width, new.options().size.height), (5, 3));
