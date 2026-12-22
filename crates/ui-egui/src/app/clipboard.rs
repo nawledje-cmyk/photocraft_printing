@@ -81,7 +81,7 @@ impl PhotocraftApp {
 
     /// Refuses reading the clipboard while a Copy job is still replacing the session clip: the
     /// one there is older, and the OS clipboard doesn't hold the new one yet.
-    fn clipboard_not_busy(&mut self) -> Result<(), String> {
+    pub(super) fn clipboard_not_busy(&mut self) -> Result<(), String> {
         match self.session.clipboard_busy() {
             Some(why) => {
                 self.ui.status = why.clone();

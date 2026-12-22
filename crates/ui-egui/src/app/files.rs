@@ -1050,6 +1050,8 @@ impl PhotocraftApp {
     /// it decoded the whole image (or a copied file) on the UI thread just for its size, freezing
     /// File › New for seconds on a slow machine.
     pub(crate) fn new_document_clipboard(&mut self) -> Option<PixelSize> {
+        // Not the clip a copy still running is about to replace.
+        self.clipboard_not_busy().ok()?;
         self.session.clipboard.as_ref().filter(|c| !c.bounds.is_empty()).map(|c| PixelSize::new(c.bounds.width(), c.bounds.height()))
     }
 }
